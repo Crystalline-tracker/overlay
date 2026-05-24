@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>크컨 통계</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+html, body { background: transparent; font-family: 'Segoe UI', sans-serif; color: #eee; }
+
+#widget {
+  position: fixed; top: 10px; right: 10px;
+  background: rgba(20, 25, 35, 0.92);
+  border: 1px solid rgba(120, 180, 255, 0.4);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  backdrop-filter: blur(4px);
+}
+
+/* 접힌 상태 */
+#widget.collapsed {
+  width: 130px; height: 44px;
+  display: flex; align-items: center; gap: 6px;
+  padding: 0 10px; font-size: 14px;
+}
+#widget.collapsed:hover { border-color: #7ec0ff; }
+#widget.collapsed .full { display: none; }
+#widget.collapsed .mini-icon {
+  width: 22px; height: 22px;
+  background: linear-gradient(135deg, #5cd6ff, #4a87ff);
+  border-radius: 3px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: bold;
+}
+#widget.collapsed .mini-stats { display: flex; flex-direction: column; line-height: 1.15; gap: 3px; }
+#widget.collapsed .mini-stats .wr { font-weight: 700; font-size: 15px; }
+#widget.collapsed .mini-stats .recent { font-size: 11px; color: #888; letter-spacing: 1px; padding-top: 3px; }
+#widget.collapsed .mini-stats .recent .w { color: #5cd6ff; }
+#widget.collapsed .mini-stats .recent .l { color: #ff6b6b; }
+#widget.collapsed .mini-stats .recent .latest {
+  position: relative;
+}
+#widget.collapsed .mini-stats .recent .latest::before {
+  content: '';
+  position: absolute;
+  /* letter-spacing: 1px 보정(span 박스가 letter+1px이라 박스 중앙이 letter 중앙보다 0.5px 오른쪽) */
+  top: -1px; left: calc(50% - 0.5px); transform: translateX(-50%);
+  width: 3px; height: 3px;
+  background: #ffc857;
+  border-radius: 50%;
+}
+
+/* 라이브 매치 진행 중 — 접힌 상태에서도 강조 + KDA/시간 표시 */
+#widget.live {
+  border-color: rgba(255, 80, 80, 0.6);
+  box-shadow: 0 0 8px rgba(255, 80, 80, 0.35);
+}
+#widget.collapsed.live .mini-icon {
+  background: #ff3b3b;
+  border-radius: 50%;
+  font-size: 0;  /* 기존 📊 글자 숨김 → 순수한 빨간 점(녹화중 아이콘) */
+  width: 12px; height: 12px;
+  box-shadow: 0 0 6px rgba(255, 60, 60, 0.7);
+  animation: live-pulse 1.4s ease-in-out infinite;
+}
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+#widget.collapsed.live .mini-stats {
+  margin-left: auto;
+  text-align: right;
+}
+#widget.collapsed.live .mini-stats .wr { color: #fff; font-size: 14px; }
+#widget.collapsed.live .mini-stats .recent {
+  color: #ff9090; letter-spacing: 0; padding-top: 2px; font-weight: 600;
+}
+
+/* 펼친 상태 */
+#widget.expanded {
+  width: 460px; max-height: 92vh;
+  overflow-y: auto; cursor: default;
+}
+#widget.expanded .mini { display: none; }
+
+.header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 6px 14px; gap: 8px;
+  background: rgba(80, 130, 200, 0.3);
+  border-bottom: 1px solid rgba(120, 180, 255, 0.3);
+  border-radius: 8px 8px 0 0;
+}
+.header .title-area { flex: 1; line-height: 1.1; }
+.header h1 { font-size: 15px; }
+.header .actions { display: flex; gap: 6px; align-items: center; }
+.header .actions .close-btn {
+  background: transparent; border: none; color: #ccc;
+  font-size: 20px; padding: 0 4px; font-weight: normal;
+}
+.header .actions .close-btn:hover { color: #fff; background: transparent; }
+
+.section { padding: 6px 14px 8px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+.section h2 {
+  font-size: 12px; color: #88aaff; margin-bottom: 4px;
+  text-transform: uppercase; letter-spacing: 1px;
+}
+
+.summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.summary .stat {
+  background: rgba(255,255,255,0.04);
+  padding: 6px; border-radius: 4px; text-align: center;
+}
+.summary .stat .label { font-size: 11px; color: #888; }
+.summary .stat .value { font-size: 18px; font-weight: 700; margin-top: 1px; line-height: 1.1; }
+.summary .stat.wr .value { color: #5cd6ff; }
+.summary .stat.kda .value { color: #ffc857; }
+.summary .stat.streak .value { font-size: 15px; }
+
+.recent-bar { display: flex; gap: 3px; margin-top: 4px; }
+.recent-bar .cell {
+  flex: 1; height: 16px; border-radius: 2px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; color: #fff;
+}
+.recent-bar .cell.W { background: #4a87ff; }
+.recent-bar .cell.L { background: #cc4444; }
+.recent-bar .cell.latest { box-shadow: inset 0 0 0 2px #ffc857; }
+/* hover 툴팁 — 매치별 상세 (date/map/job/KDA/DPM/HPM) */
+.recent-bar .cell { position: relative; cursor: help; }
+.recent-bar .cell::before {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  background: rgba(20, 25, 35, 0.97);
+  border: 1px solid rgba(120, 180, 255, 0.45);
+  color: #eee;
+  padding: 6px 9px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: normal;
+  line-height: 1.45;
+  white-space: pre;
+  text-align: left;
+  pointer-events: none;
+  opacity: 0; visibility: hidden;
+  transition: opacity 0.12s;
+  z-index: 100;
+  box-shadow: 0 3px 10px rgba(0,0,0,0.55);
+}
+.recent-bar .cell:hover::before { opacity: 1; visibility: visible; }
+/* 가장자리 셀: 툴팁이 위젯 밖으로 빠지지 않게 안쪽으로 확장 */
+.recent-bar .cell:first-child::before { left: 0; transform: none; }
+.recent-bar .cell:last-child::before { left: auto; right: 0; transform: none; }
+
+/* 직업 행 hover 툴팁 — 가드 성능/DPM/HPM */
+table tbody tr[data-tip] { position: relative; cursor: help; }
+table tbody tr[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  right: 0; top: 100%;
+  background: rgba(20, 25, 35, 0.97);
+  border: 1px solid rgba(120, 180, 255, 0.45);
+  color: #eee;
+  padding: 6px 9px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: normal;
+  line-height: 1.45;
+  white-space: pre;
+  text-align: left;
+  pointer-events: none;
+  opacity: 0; visibility: hidden;
+  transition: opacity 0.12s;
+  z-index: 100;
+  box-shadow: 0 3px 10px rgba(0,0,0,0.55);
+}
+table tbody tr[data-tip]:hover::after { opacity: 1; visibility: visible; }
+
+/* 맵 행 hover 툴팁 — HTML 기반 (색칠된 직업별 승률 상/하위) */
+#map-tbody .map-row.has-tip { cursor: help; }
+#map-tbody .map-name { position: relative; }
+.map-tooltip {
+  position: absolute;
+  bottom: calc(100% + 2px); left: 0;
+  background: rgba(20, 25, 35, 0.97);
+  border: 1px solid rgba(120, 180, 255, 0.45);
+  border-radius: 4px;
+  padding: 6px 10px;
+  min-width: 200px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  opacity: 0; visibility: hidden;
+  transition: opacity 0.12s;
+  z-index: 100;
+}
+.map-row:hover .map-tooltip { opacity: 1; visibility: visible; }
+.map-tooltip .tip-header {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 18px; font-weight: 700; font-size: 11px;
+  padding-bottom: 4px; margin-bottom: 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+}
+.map-tooltip .title-text { color: #ccc; font-weight: 600; }
+.map-tooltip .tip-body {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 3px 18px; font-size: 11px;
+}
+/* 채도 높은 색상 — 잘 보이게 */
+.hi-text { color: #4ade80; font-weight: 600; }   /* 선명한 녹색 */
+.lo-text { color: #f87171; font-weight: 600; }   /* 선명한 빨강 */
+
+table { width: 100%; font-size: 13px; border-collapse: collapse; }
+table th, table td {
+  padding: 3px 6px; text-align: right;
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+}
+table th { color: #88aaff; font-weight: 600; font-size: 12px; padding-bottom: 4px; }
+table td:first-child, table th:first-child { text-align: left; }
+table tr:hover td { background: rgba(255,255,255,0.04); }
+
+.winrate-bar {
+  display: inline-block; width: 44px; height: 10px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
+  overflow: hidden; vertical-align: middle; margin-left: 4px;
+}
+.winrate-bar .fill {
+  display: block;
+  height: 100%;
+  background: #f5b800;
+  transition: width 0.3s;
+}
+
+.status-bar { padding: 4px 14px; font-size: 12px; color: #777; display: flex; align-items: center; gap: 8px; }
+.status-bar .reset-btn {
+  margin-left: auto;
+  background: rgba(255, 80, 80, 0.12); border: 1px solid rgba(255, 80, 80, 0.3);
+  color: #ff9090; padding: 2px 8px; border-radius: 3px; cursor: pointer;
+  font-size: 10px; line-height: 1.3;
+}
+.status-bar .reset-btn:hover { background: rgba(255, 80, 80, 0.22); color: #ffb0b0; }
+.status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+.status-dot.live { background: #5cd685; box-shadow: 0 0 4px #5cd685; }
+.status-dot.idle { background: #888; }
+
+.toast {
+  position: absolute;
+  top: 35%; left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(20, 25, 35, 0.97); color: #fff;
+  padding: 11px 20px; border-radius: 4px; font-size: 14px;
+  border: 1px solid rgba(120, 180, 255, 0.5);
+  box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+  opacity: 0; transition: opacity 0.2s; z-index: 9999;
+  pointer-events: none; white-space: nowrap;
+}
+.toast.show { opacity: 1; }
+#widget.collapsed .toast { display: none; }
+
+.live-section { background: rgba(255, 80, 80, 0.06); border-left: 3px solid #ff5050; }
+.live-section h2 { color: #ff7878 !important; }
+
+.cmp-up { color: #5cd685; margin-left: 4px; font-size: 11px; }
+.cmp-down { color: #ff7878; margin-left: 4px; font-size: 11px; }
+.cmp-eq { color: #888; margin-left: 4px; font-size: 10px; }
+
+.empty-state { padding: 40px 14px; text-align: center; color: #888; font-size: 13px; }
+.empty-state button {
+  margin-top: 10px;
+  background: rgba(120, 180, 255, 0.2); border: 1px solid rgba(120, 180, 255, 0.4);
+  color: #fff; padding: 7px 16px; border-radius: 3px; cursor: pointer; font-size: 13px;
+}
+</style>
+</head>
+<body>
+
+<div id="widget" class="collapsed">
+  <!-- 접힌 상태 -->
+  <div class="mini-icon mini">📊</div>
+  <div class="mini-stats mini">
+    <div class="wr" id="mini-wr">--%</div>
+    <div class="recent" id="mini-recent"></div>
+  </div>
+
+  <!-- 펼친 상태 -->
+  <div class="full">
+    <div class="header">
+      <div class="title-area">
+        <h1>📊 크컨 통계</h1>
+      </div>
+      <div class="actions">
+        <button id="close-btn" class="close-btn" title="접기">×</button>
+      </div>
+    </div>
+
+    <div id="content">
+      <div class="section live-section" id="live-section" style="display:none">
+        <h2>🔴 진행 중인 매치 <span id="live-elapsed" style="float:right;color:#fff;text-transform:none;font-weight:600">0:00</span></h2>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;line-height:1.4">
+          <div>
+            <div id="live-map" style="font-weight:600;color:#fff;font-size:14px">맵</div>
+            <div id="live-job" style="color:#aaa;font-size:11px">직업</div>
+          </div>
+          <div style="text-align:right">
+            <div style="color:#5cd6ff;font-weight:700;font-size:15px"><span id="live-kda">0/0/0</span></div>
+            <div style="color:#aaa;font-size:11px">DMG <span id="live-dmg">0</span> · HEAL <span id="live-heal">0</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <h2>종합</h2>
+        <div class="summary">
+          <div class="stat wr"><div class="label">승률</div><div class="value" id="s-wr">--%</div></div>
+          <div class="stat kda"><div class="label">KDA비율</div><div class="value" id="s-kda">--</div></div>
+          <div class="stat streak"><div class="label">스트릭</div><div class="value" id="s-streak">-</div></div>
+        </div>
+        <div class="recent-bar" id="recent-bar"></div>
+      </div>
+
+      <div class="section">
+        <h2>본인 누적</h2>
+        <table>
+          <tr><td>매치</td><td><span id="s-total">0</span></td><td>승/패</td><td><span id="s-wl">0/0</span></td></tr>
+          <tr><td>가드</td><td><span id="s-guard">-</span></td><td>K/D/A</td><td><span id="s-kdacount">0/0/0</span></td></tr>
+          <tr><td>DPM</td><td><span id="s-dpm">0</span></td><td>HPM</td><td><span id="s-hpm">0</span></td></tr>
+        </table>
+      </div>
+
+      <div class="section" id="last-match-section" style="display:none">
+        <h2 style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center">
+          <span>마지막 매치</span>
+          <span id="lm-result-badge" style="text-transform:none;letter-spacing:0;font-weight:700;text-align:center"></span>
+          <span></span>
+        </h2>
+        <div style="font-size:12px;color:#aaa;margin-bottom:6px">
+          <span id="lm-meta"></span>
+        </div>
+        <table>
+          <tr><td>K/D/A</td><td><span id="lm-kda">0/0/0</span></td><td>KDA비율</td><td><span id="lm-kda-ratio">-</span></td></tr>
+          <tr><td>가드</td><td><span id="lm-guard">0회</span></td><td>경감</td><td><span id="lm-guard-mit">-</span></td></tr>
+          <tr><td>DPM</td><td><span id="lm-dpm">0</span></td><td>HPM</td><td><span id="lm-hpm">0</span></td></tr>
+        </table>
+      </div>
+
+      <div class="section">
+        <h2 style="display:flex;justify-content:space-between;align-items:center">
+          <span><span id="job-mode-label">직업별 (최근 5)</span></span>
+          <button id="job-toggle" style="background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:#ccc;padding:2px 8px;border-radius:3px;cursor:pointer;font-size:10px;text-transform:none;letter-spacing:0">전체 ▼</button>
+        </h2>
+        <table>
+          <thead><tr><th>직업</th><th>매치</th><th>승률</th><th>KDA</th></tr></thead>
+          <tbody id="job-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="section">
+        <h2>맵별</h2>
+        <table>
+          <thead><tr><th>맵</th><th>매치</th><th>승/패</th><th>승률</th></tr></thead>
+          <tbody id="map-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="empty-state" class="empty-state" style="display:none">
+      매치 데이터 없음.<br>
+      ACT가 켜진 상태에서 매치 진행하면 자동 추가됩니다.<br><br>
+      <input type="file" id="import-file" accept=".json" style="display:none">
+      <button id="import-btn">기존 archive 파일 불러오기</button>
+      <div style="font-size:9px;color:#666;margin-top:6px">archive/all_matches.json 선택</div>
+    </div>
+
+    <div class="status-bar">
+      <span id="self-name">캐릭터 감지 중…</span>
+      <span id="match-count" style="color:#666"></span>
+      <button id="reset-btn" class="reset-btn" title="LocalStorage 초기화 후 페이지 새로고침">archive 리셋</button>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </div>
+</div>
+
+<script>
+// OverlayPlugin polyfill — file:// URL에서 자동 inject가 실패할 때 fallback.
+// addOverlayListener / callOverlayHandler 등이 이미 정의돼있으면 아무것도 안 함.
+(function() {
+  if (typeof window.addOverlayListener === 'function') return;
+  var subscribers = {};
+  var queue = [];
+  var inited = false;
+
+  function processEvent(msg) {
+    var subs = subscribers[msg.type];
+    if (!subs) return;
+    for (var i = 0; i < subs.length; i++) {
+      try { subs[i](msg); } catch (e) { console.error(e); }
+    }
+  }
+
+  function sendMessage(msg, cb) {
+    if (queue) { queue.push([msg, cb]); }
+    else { window.OverlayPluginApi.callHandler(JSON.stringify(msg), cb); }
+  }
+
+  function init() {
+    if (inited) return;
+    inited = true;
+    (function waitForApi() {
+      if (!window.OverlayPluginApi || !window.OverlayPluginApi.ready) {
+        setTimeout(waitForApi, 300);
+        return;
+      }
+      var q = queue; queue = null;
+      window.__OverlayCallback = processEvent;
+      sendMessage({ call: 'subscribe', events: Object.keys(subscribers) });
+      for (var i = 0; i < q.length; i++) sendMessage(q[i][0], q[i][1]);
+      console.log('[polyfill] OverlayPlugin API ready, subscribed:', Object.keys(subscribers));
+    })();
+  }
+
+  window.addOverlayListener = function(event, cb) {
+    init();
+    if (!subscribers[event]) {
+      subscribers[event] = [];
+      if (!queue) sendMessage({ call: 'subscribe', events: [event] });
+    }
+    subscribers[event].push(cb);
+  };
+
+  window.removeOverlayListener = function(event, cb) {
+    if (!subscribers[event]) return;
+    var idx = subscribers[event].indexOf(cb);
+    if (idx > -1) subscribers[event].splice(idx, 1);
+  };
+
+  window.callOverlayHandler = function(msg) {
+    init();
+    return new Promise(function(resolve, reject) {
+      sendMessage(msg, function(data) {
+        if (data === null) { resolve(null); return; }
+        try {
+          var parsed = JSON.parse(data);
+          if (parsed['$error']) reject(parsed); else resolve(parsed);
+        } catch (e) { reject(e); }
+      });
+    });
+  };
+
+  window.dispatchOverlayEvent = processEvent;
+})();
+</script>
+<script src="config.js"></script>
+<script src="match_tracker.js"></script>
+<script src="stats_calculator.js"></script>
+<script>
+'use strict';
+
+const widget = document.getElementById('widget');
+const closeBtn = document.getElementById('close-btn');
+const importBtn = document.getElementById('import-btn');
+const toastEl = document.getElementById('toast');
+const selfNameEl = document.getElementById('self-name');
+const jobToggleBtn = document.getElementById('job-toggle');
+const jobModeLabel = document.getElementById('job-mode-label');
+let jobMode = 'recent';  // 'recent' | 'all'
+
+jobToggleBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  jobMode = jobMode === 'recent' ? 'all' : 'recent';
+  jobModeLabel.textContent = jobMode === 'recent' ? '직업별 (최근 5)' : '직업별 (전체)';
+  jobToggleBtn.textContent = jobMode === 'recent' ? '전체 ▼' : '접기 ▲';
+  render();
+});
+
+function toggle() {
+  if (widget.classList.contains('collapsed')) {
+    widget.classList.remove('collapsed');
+    widget.classList.add('expanded');
+  } else {
+    widget.classList.remove('expanded');
+    widget.classList.add('collapsed');
+  }
+}
+widget.addEventListener('click', (e) => {
+  if (widget.classList.contains('collapsed')) { toggle(); e.stopPropagation(); }
+});
+closeBtn.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+
+function formatK(n) {
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+  if (n >= 1000) return Math.round(n / 1000) + 'k';
+  return String(n);
+}
+
+// 툴팁용 맵 이름 단축 (긴 이름은 줄바꿈 잘림 방지)
+const MAP_SHORT = {
+  '하르모니아 전쟁도서관': '하르모니아',
+};
+function shortMap(name) { return MAP_SHORT[name] || name; }
+
+// 마지막 매치 vs 누적 평균 비교 → 아이콘
+function cmpIcon(last, avg) {
+  if (!avg || avg === 0) return '';
+  const ratio = last / avg;
+  if (ratio >= 1.1) return '<span class="cmp-up">▲</span>';
+  if (ratio <= 0.9) return '<span class="cmp-down">▼</span>';
+  return '<span class="cmp-eq">─</span>';
+}
+
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  setTimeout(() => toastEl.classList.remove('show'), 2200);
+}
+
+function render() {
+  const d = window.calculateStats('cc');
+
+  // 본인 캐릭터 + 매치 카운트
+  const sn = window.MatchTracker.getSelfName();
+  selfNameEl.textContent = sn ? `${sn}` : '캐릭터 감지 중… (매치 진입 시 자동 인식)';
+  document.getElementById('match-count').textContent =
+    d.total_matches > 0 ? `${d.total_matches}매치` : '';
+
+  // 매치 0개일 때
+  if (d.total_matches === 0) {
+    document.getElementById('content').style.display = 'none';
+    document.getElementById('empty-state').style.display = '';
+  } else {
+    document.getElementById('content').style.display = '';
+    document.getElementById('empty-state').style.display = 'none';
+  }
+
+  // 미니
+  document.getElementById('mini-wr').textContent = d.winrate;
+  document.getElementById('mini-recent').innerHTML = (d.recent10 || []).slice(0, 6)
+    .map((m, i) => `<span class="${m.result.toLowerCase()}${i === 0 ? ' latest' : ''}">${m.result}</span>`).join('');
+
+  // 종합
+  document.getElementById('s-wr').textContent = d.winrate;
+  document.getElementById('s-kda').textContent = d.self.kda_ratio;
+  document.getElementById('s-streak').textContent = d.streak;
+  document.getElementById('s-total').textContent = d.total_matches;
+  document.getElementById('s-wl').textContent = `${d.wins}승 ${d.losses}패`;
+  document.getElementById('s-kdacount').textContent = `${d.self.k} / ${d.self.d} / ${d.self.a}`;
+  document.getElementById('s-guard').textContent =
+    d.self.guard_uses > 0
+      ? `${d.self.guard_hp_ratio}*HP · ${formatK(d.self.guard_per_use)}/회`
+      : '-';
+  document.getElementById('s-dpm').textContent = d.self.dpm.toLocaleString();
+  document.getElementById('s-hpm').textContent = d.self.hpm.toLocaleString();
+
+  // 마지막 매치 섹션
+  const lm = d.last_match;
+  const lmSec = document.getElementById('last-match-section');
+  if (lm) {
+    lmSec.style.display = '';
+    const win = lm.result === 'win';
+    document.getElementById('lm-result-badge').innerHTML =
+      win ? '<span style="color:#5cd6ff">● 승리</span>' : '<span style="color:#ff6b6b">● 패배</span>';
+    document.getElementById('lm-meta').textContent =
+      `${lm.date} ${lm.time} · ${lm.map} · ${lm.job} · ${lm.duration}`;
+    document.getElementById('lm-kda').textContent = `${lm.k} / ${lm.d} / ${lm.a}`;
+    // KDA 비율 비교
+    const avgKdaRatio = parseFloat(d.self.kda_ratio) || 0;
+    const lmKdaRatio = parseFloat(lm.kda_ratio) || 0;
+    document.getElementById('lm-kda-ratio').innerHTML =
+      lm.kda_ratio + cmpIcon(lmKdaRatio, avgKdaRatio);
+    document.getElementById('lm-guard').textContent = `${lm.guard_uses}회`;
+    // 가드 효율 비교 (회당 경감)
+    if (lm.guard_uses > 0) {
+      const guardCmp = cmpIcon(lm.guard_per_use, d.self.guard_per_use);
+      document.getElementById('lm-guard-mit').innerHTML =
+        `${lm.guard_hp_ratio}*HP · ${formatK(lm.guard_per_use)}/회` + guardCmp;
+    } else {
+      document.getElementById('lm-guard-mit').textContent = '-';
+    }
+    // DPM 비교
+    document.getElementById('lm-dpm').innerHTML =
+      (lm.dpm || 0).toLocaleString() + cmpIcon(lm.dpm, d.self.dpm);
+    // HPM 비교
+    document.getElementById('lm-hpm').innerHTML =
+      (lm.hpm || 0).toLocaleString() + cmpIcon(lm.hpm, d.self.hpm);
+  } else {
+    lmSec.style.display = 'none';
+  }
+
+  document.getElementById('recent-bar').innerHTML = (d.recent10 || [])
+    .map((m, i) => {
+      const tip = `${shortMap(m.map)}\n${m.job}  ${m.k}/${m.d}/${m.a}`;
+      return `<div class="cell ${m.result}${i === 0 ? ' latest' : ''}" data-tip="${tip.replace(/"/g, '&quot;')}">${m.result}</div>`;
+    }).join('');
+
+  // 직업 (모드: 'recent' = 최근 5 / 'all' = 전체 매치 수 순)
+  const jobsToShow = jobMode === 'all' ? (d.jobs || []) : (d.jobs_recent || []).slice(0, 5);
+  document.getElementById('job-tbody').innerHTML = jobsToShow.map(j => {
+    const wr = parseFloat(j.winrate) || 0;
+    const guardLine = j.guard_per_use > 0
+      ? `가드 ${j.guard_per_match}회/매치 · 1회당 ${formatK(j.guard_per_use)}`
+      : `가드 -`;
+    const tip = `${guardLine}\nDPM ${(j.dpm || 0).toLocaleString()}\nHPM ${(j.hpm || 0).toLocaleString()}`;
+    return `<tr data-tip="${tip.replace(/"/g, '&quot;')}">
+      <td>${j.job}</td><td>${j.matches}</td>
+      <td>${j.winrate}<span class="winrate-bar"><span class="fill" style="width:${wr}%"></span></span></td>
+      <td>${j.kda_ratio}</td>
+    </tr>`;
+  }).join('');
+
+  // 맵
+  document.getElementById('map-tbody').innerHTML = (d.maps || []).map(m => {
+    const wr = parseFloat(m.winrate) || 0;
+    // 호버 툴팁: 직업별 승률 상위/하위 — 색칠된 HTML로 렌더
+    const top = m.top_jobs || [];
+    const bot = m.bottom_jobs || [];
+    const rows = Math.max(top.length, bot.length);
+    let tipHtml = '';
+    if (rows > 0) {
+      const cells = [];
+      for (let i = 0; i < rows; i++) {
+        const t = top[i];
+        const b = bot[i];
+        cells.push(`<span class="hi-text">${t ? `${t.job} ${t.wr}` : ''}</span>`);
+        cells.push(`<span class="lo-text">${b ? `${b.job} ${b.wr}` : ''}</span>`);
+      }
+      tipHtml = `<div class="map-tooltip">
+        <div class="tip-header">
+          <span class="hi-text">High</span>
+          <span class="title-text">${shortMap(m.map)}</span>
+          <span class="lo-text">Low</span>
+        </div>
+        <div class="tip-body">${cells.join('')}</div>
+      </div>`;
+    }
+    const rowClass = tipHtml ? 'map-row has-tip' : 'map-row';
+    return `<tr class="${rowClass}">
+      <td class="map-name">${m.map}${tipHtml}</td>
+      <td>${m.matches}</td>
+      <td>${m.wins}/${m.losses}</td>
+      <td>${m.winrate}<span class="winrate-bar"><span class="fill" style="width:${wr}%"></span></span></td>
+    </tr>`;
+  }).join('');
+}
+
+document.getElementById('reset-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!confirm('archive를 리셋하고 페이지를 새로고침합니다.\n\n저장된 모든 매치(LocalStorage)가 삭제됩니다.\n계속할까요?')) return;
+  localStorage.removeItem('cc_stats_archive_v1');
+  location.reload();
+});
+
+// 매치 종료 시 콜백 → 자동 갱신
+window.onMatchSaved = (m) => {
+  showToast(`매치 저장: ${m.map} ${m.result === 'win' ? '승' : '패'}`);
+  render();
+};
+
+// 진행 중인 매치 라이브 표시 (1초마다 갱신)
+const COUNTDOWN_SEC = 30;  // 인스 진입 후 매치 시작까지 인게임 카운트다운
+let wasLive = false;
+function renderLive() {
+  const live = window.MatchTracker.getCurrentMatch();
+  const liveSec = document.getElementById('live-section');
+  // 영역 진입(zone_enter_ts)부터 라이브로 간주 — 카운트다운 30초도 표시
+  const isLive = !!(live && (live.start_ts || live.zone_enter_ts));
+
+  if (!isLive) {
+    liveSec.style.display = 'none';
+    if (wasLive) {
+      widget.classList.remove('live');
+      render();  // 정상 mini 표시(승률·최근전적) 복구
+    }
+    wasLive = false;
+    return;
+  }
+  liveSec.style.display = '';
+  widget.classList.add('live');
+  wasLive = true;
+
+  const now = Date.now() / 1000;
+  // 우선순위:
+  //   1) start_ts(첫 액션) 있으면 → 그 시각 기준 양수 경과시간
+  //   2) battle_warning_ts(전투 시작 대기 메시지) 있으면 → -30초 카운트다운
+  //   3) 둘 다 없으면 (영역 진입만) → "대기" 표시
+  let elapsedStr;
+  if (live.start_ts) {
+    const elapsed = Math.max(0, Math.round(now - live.start_ts));
+    elapsedStr = `${Math.floor(elapsed/60)}:${String(elapsed%60).padStart(2, '0')}`;
+  } else if (live.battle_warning_ts) {
+    const offset = Math.round((now - live.battle_warning_ts) - COUNTDOWN_SEC);
+    let sign = '';
+    let elapsed = offset;
+    if (offset < 0) { sign = '-'; elapsed = -offset; }
+    elapsedStr = `${sign}${Math.floor(elapsed/60)}:${String(elapsed%60).padStart(2, '0')}`;
+  } else {
+    elapsedStr = '대기';
+  }
+  document.getElementById('live-elapsed').textContent = elapsedStr;
+
+  document.getElementById('live-map').textContent = live.map || '?';
+
+  const sn = window.MatchTracker.getSelfName();
+  const players = live.players || {};
+  let selfJob = '?';
+  for (const aid in players) {
+    if (players[aid].name === sn) { selfJob = players[aid].job; break; }
+  }
+  document.getElementById('live-job').textContent = selfJob;
+
+  const k = (live.kills_by_actor || {})[sn] || 0;
+  const d = (live.deaths_by_actor || {})[sn] || 0;
+  // 어시는 매치 종료 시 계산되므로 라이브에서는 attacks 기반 추정
+  let aLive = 0;
+  for (const ev of (live.death_events || [])) {
+    const wstart = ev.ts - window.ASSIST_WINDOW_SEC;
+    for (const atk of (live.attacks || [])) {
+      if (atk.src === sn && atk.tgt === ev.victim &&
+          atk.ts >= wstart && atk.ts <= ev.ts &&
+          ev.killer !== sn && ev.victim !== sn) {
+        aLive++;
+        break;
+      }
+    }
+  }
+  document.getElementById('live-kda').textContent = `${k}/${d}/${aLive}`;
+
+  const dmg = (live.damage_dealt_by || {})[sn] || 0;
+  const heal = (live.healing_by || {})[sn] || 0;
+  document.getElementById('live-dmg').textContent = dmg.toLocaleString();
+  document.getElementById('live-heal').textContent = heal.toLocaleString();
+
+  // 접힌 상태 mini 영역 — 라이브 KDA + 경과시간으로 override
+  document.getElementById('mini-wr').textContent = `${k}/${d}/${aLive}`;
+  document.getElementById('mini-recent').textContent = elapsedStr;
+}
+
+setInterval(renderLive, 1000);
+
+// 기존 archive 파일 import (파일 선택 다이얼로그 — file:// CORS 회피)
+const importFile = document.getElementById('import-file');
+importBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  importFile.click();
+});
+importFile.addEventListener('change', (e) => {
+  e.stopPropagation();
+  const f = importFile.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const d = JSON.parse(reader.result);
+      const list = Array.isArray(d) ? d : (d.matches || []);
+      if (!list.length) { showToast('매치가 없는 파일'); return; }
+      const n = window.MatchTracker.importFromJSON(list);
+      showToast(`${n}매치 import됨`);
+      render();
+    } catch (err) {
+      showToast('파싱 실패: ' + err.message);
+    }
+  };
+  reader.onerror = () => showToast('파일 읽기 실패');
+  reader.readAsText(f, 'utf-8');
+});
+
+// 첫 렌더
+render();
+</script>
+
+</body>
+</html>
